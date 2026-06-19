@@ -1,0 +1,429 @@
+# Rapport Technique - Système de Diagnostic Médical Multi-Agents
+
+**Projet :** Système multi-agents médical avec LangGraph  
+**Professeur :** Pr. Mohamed YOUSSFI  
+**Date :** 19 Juin 2026  
+
+---
+
+## Table des matières
+
+1. [Introduction](#introduction)
+2. [Architecture du système](#architecture-du-système)
+3. [Technologies utilisées](#technologies-utilisées)
+4. [Implémentation](#implémentation)
+5. [Workflow du système](#workflow-du-système)
+6. [Intégration MCP](#intégration-mcp)
+7. [API FastAPI](#api-fastapi)
+8. [Frontend Streamlit](#frontend-streamlit)
+9. [Tests et validation](#tests-et-validation)
+10. [Conclusion](#conclusion)
+
+---
+
+## Introduction
+
+Ce projet consiste en la conception et l'implémentation d'un système multi-agents médical utilisant LangGraph pour simuler un workflow d'orientation clinique. Le système permet de recueillir des informations patient, de produire une synthèse clinique préliminaire, d'intégrer une validation humaine par un médecin traitant, puis de générer un rapport final structuré.
+
+### Objectifs pédagogiques
+
+- Modéliser un workflow multi-agents avec LangGraph
+- Gérer un état partagé entre plusieurs agents
+- Utiliser des tools et intégrer le Human-in-the-Loop
+- Exposer le graphe via une API FastAPI
+- Intégrer MCP pour les outils des agents
+- Développer une interface utilisateur
+
+---
+
+## Architecture du système
+
+### Structure du projet
+
+```
+medical-diagnostic-system/
+├── backend/
+│   ├── app/
+│   │   ├── __init__.py
+│   │   ├── api.py                # Endpoints FastAPI
+│   │   ├── graph.py              # Configuration LangGraph
+│   │   ├── state.py              # État partagé
+│   │   ├── nodes/                # Agents du système
+│   │   │   ├── __init__.py
+│   │   │   ├── supervisor.py
+│   │   │   ├── diagnostic_agent.py
+│   │   │   ├── physician_review.py
+│   │   │   └── report_agent.py
+│   │   └── tools/                # Outils des agents
+│   │       ├── __init__.py
+│   │       ├── patient_tools.py
+│   │       ├── care_tools.py
+│   │       └── mcp_client.py
+│   ├── langgraph.json            # Configuration LangGraph Studio
+│   ├── requirements.txt          # Dépendances Python
+│   └── .env.example              # Variables d'environnement
+├── mcp_server/
+│   ├── server.py                 # Serveur MCP
+│   └── data/                     # Données MCP
+├── frontend/
+│   ├── app.py                    # Interface Streamlit
+│   └── requirements.txt          # Dépendances Frontend
+├── test_system.py                # Tests automatisés
+└── README.md                     # Documentation utilisateur
+```
+
+---
+
+## Technologies utilisées
+
+### Backend
+
+- **Python 3.10+** : Langage principal
+- **LangGraph 0.2.0+** : Framework multi-agents
+- **LangChain 0.3.0+** : Framework LLM
+- **FastAPI 0.115.0+** : API REST
+- **Pydantic 2.9.0+** : Validation des données
+- **MCP 0.9.0+** : Model Context Protocol
+
+### Frontend
+
+- **Streamlit 1.39.0+** : Interface utilisateur
+- **Requests 2.31.0+** : Client HTTP
+
+### Infrastructure
+
+- **Uvicorn 0.32.0+** : Serveur ASGI
+- **LangGraph Studio** : Visualisation du graphe
+
+---
+
+## Implémentation
+
+### État partagé du graphe
+
+L'état partagé est défini dans `state.py` :
+
+```python
+class MedicalState(TypedDict, total=False):
+    messages: Annotated[List, add_messages]
+    next: Literal["diagnostic_agent", "physician_review", "report_agent", "FINISH"]
+    question_count: int
+    patient_answers: List[str]
+    current_question: str
+    diagnostic_summary: str
+    interim_care: str
+    physician_treatment: str
+    final_report: str
+    patient_case: str
+    thread_id: str
+```
+
+### Agents du système
+
+#### 1. Supervisor
+
+Le Supervisor orchestre le workflow et décide de l'étape suivante :
+
+- Route vers `diagnostic_agent` si pas de synthèse clinique
+- Route vers `physician_review` si synthèse présente mais pas de traitement
+- Route vers `report_agent` si traitement présent
+- Route vers `FINISH` après génération du rapport
+
+#### 2. Diagnostic Agent
+
+Le Diagnostic Agent est responsable de :
+
+- Poser 5 questions successives au patient
+- Enregistrer les réponses du patient
+- Générer une synthèse clinique préliminaire
+- Détecter les red flags (symptômes graves)
+- Générer une recommandation intermédiaire
+
+**Questions prédéfinies :**
+1. Quels sont vos symptômes principaux ?
+2. Depuis combien de temps ressentez-vous ces symptômes ?
+3. Avez-vous de la fièvre ? Si oui, quelle est votre température ?
+4. Avez-vous des antécédents médicaux ou des maladies chroniques ?
+5. Prenez-vous actuellement des médicaments ?
+
+#### 3. Physician Review
+
+Le Physician Review représente l'étape Human-in-the-Loop :
+
+- Reçoit la synthèse clinique préliminaire
+- Reçoit la recommandation intermédiaire
+- Attend l'intervention du médecin traitant
+- Enregistre le traitement proposé
+
+#### 4. Report Agent
+
+Le Report Agent génère le rapport final structuré :
+
+- Compile toutes les informations collectées
+- Inclut le cas patient initial
+- Inclut les réponses aux questions
+- Inclut la synthèse clinique
+- Inclut la recommandation intermédiaire
+- Inclut le traitement proposé par le médecin
+- Ajoute l'avertissement obligatoire
+
+### Tools implémentés
+
+#### Patient Tools (`patient_tools.py`)
+
+- `ask_patient(question)` : Pose une question au patient
+- `record_patient_answer(answer)` : Enregistre la réponse
+- `get_question_count()` : Compte les questions posées
+
+#### Care Tools (`care_tools.py`)
+
+- `recommend_interim_care(symptoms)` : Génère des recommandations intermédiaires
+- `check_red_flags(symptoms)` : Détecte les symptômes graves
+
+**Red flags détectés :**
+- Douleur thoracique
+- Difficulté respiratoire sévère
+- Perte de conscience
+- Fièvre très élevée
+- Confusion
+- Saignement important
+
+#### MCP Client (`mcp_client.py`)
+
+- `analyze_symptoms(symptoms)` : Analyse via MCP
+- `get_care_guidelines(category)` : Guidelines via MCP
+
+---
+
+## Workflow du système
+
+### Diagramme du workflow
+
+```
+START
+|
+v
+Supervisor
+|
+v
+DiagnosticAgent
+|
++--> Tool: ask_patient (boucle jusqu'à 5 questions)
+|
++--> Tool: recommend_interim_care
+|
++--> Tool: check_red_flags
+|
+v
+Supervisor
+|
+v
+PhysicianReview (Human-in-the-Loop)
+|
+v
+Supervisor
+|
+v
+ReportAgent
+|
+v
+Supervisor
+|
+v
+END
+```
+
+### Étapes détaillées
+
+1. **Initialisation** : Le système démarre avec un cas patient
+2. **Diagnostic** : L'agent diagnostique pose 5 questions
+3. **Synthèse** : Génération de la synthèse clinique préliminaire
+4. **Recommandation** : Génération de recommandations intermédiaires
+5. **Revue médicale** : Le médecin intervient (Human-in-the-Loop)
+6. **Rapport final** : Génération du rapport structuré
+
+---
+
+## Intégration MCP
+
+### Serveur MCP
+
+Le serveur MCP (`mcp_server/server.py`) fournit deux outils :
+
+1. **analyze_symptoms** : Analyse les symptômes du patient
+2. **get_care_guidelines** : Fournit des guidelines de soins
+
+### Client MCP
+
+Le client MCP (`backend/app/tools/mcp_client.py`) permet aux agents d'utiliser les outils MCP :
+
+```python
+@tool
+async def mcp_analyze_symptoms(symptoms: str) -> str:
+    """Analyze patient symptoms using MCP server integration."""
+    client = get_mcp_client()
+    result = await client.analyze_symptoms(symptoms)
+    return json.dumps(result, ensure_ascii=False)
+```
+
+---
+
+## API FastAPI
+
+### Endpoints implémentés
+
+#### Sessions
+
+- `POST /sessions/start` : Crée une nouvelle session
+- `GET /` : Racine de l'API
+
+#### Consultations
+
+- `POST /consultation/start` : Démarre une consultation
+- `POST /consultation/resume` : Reprend une consultation
+- `GET /consultation/{thread_id}` : État d'une consultation
+- `GET /consultation/{thread_id}/report` : Rapport final
+- `DELETE /consultation/{thread_id}` : Supprime une consultation
+
+### Configuration
+
+- **Hôte** : 0.0.0.0
+- **Port** : 8001 (modifié pour éviter les conflits)
+- **CORS** : Activé pour tous les origines
+
+### Stockage
+
+Les sessions sont stockées en mémoire (dictionnaire Python). En production, une base de données serait recommandée.
+
+---
+
+## Frontend Streamlit
+
+### Interface utilisateur
+
+L'interface Streamlit (`frontend/app.py`) fournit 4 écrans :
+
+#### Écran 1 : Saisie du cas initial
+- Zone de texte pour décrire le cas patient
+- Bouton pour démarrer la consultation
+
+#### Écran 2 : Questions/Réponses Patient
+- Affichage de la question courante
+- Zone de réponse pour le patient
+- Compteur de questions (X/5)
+- Navigation entre les questions
+
+#### Écran 3 : Revue Médecin Traitant
+- Affichage de la synthèse clinique
+- Affichage de la recommandation intermédiaire
+- Zone de texte pour le traitement proposé
+- Validation pour générer le rapport
+
+#### Écran 4 : Rapport Final
+- Affichage du rapport complet
+- Bouton pour télécharger le rapport
+- Bouton pour nouvelle consultation
+
+### Configuration
+
+- **URL API** : http://localhost:8001
+- **Port** : 8501
+
+---
+
+## Tests et validation
+
+### Cas de test
+
+#### Cas 1 : Syndrome respiratoire simple
+- **Cas** : Patient de 35 ans avec toux et fièvre légère depuis 2 jours
+- **Attendu** : 5 questions, synthèse clinique, recommandation repos/hydratation
+
+#### Cas 2 : Cas avec red flags
+- **Cas** : Patient de 50 ans avec douleur thoracique et difficulté respiratoire
+- **Attendu** : Détection des red flags, recommandation urgente
+
+#### Cas 3 : Cas bénin
+- **Cas** : Patient de 25 ans avec malaise général léger
+- **Attendu** : Recommandation surveillance, consultation si aggravation
+
+### Script de test automatisé
+
+Le fichier `test_system.py` contient des tests automatisés pour les trois cas :
+
+```bash
+python test_system.py
+```
+
+### Validation LangGraph Studio
+
+Le système est configuré pour LangGraph Studio via `langgraph.json` :
+
+```json
+{
+  "dependencies": ["."],
+  "graphs": {
+    "medical_graph": "app.graph:graph"
+  },
+  "env": ".env"
+}
+```
+
+---
+
+## Aspects éthiques et légaux
+
+### Avertissements obligatoires
+
+Le système inclut systématiquement les avertissements suivants :
+
+1. **Dans le frontend** :
+   - "Ce système est un exercice académique et ne constitue pas un dispositif médical."
+   - "Il ne fournit pas de diagnostic définitif et ne remplace pas une consultation médicale."
+
+2. **Dans le rapport final** :
+   - "⚠️ CE SYSTÈME NE REMPLACE PAS UNE CONSULTATION MÉDICALE."
+   - "Ce rapport est une orientation clinique préliminaire générée par un système d'intelligence artificielle à des fins académiques uniquement."
+
+### Terminologie appropriée
+
+- "Orientation clinique préliminaire" au lieu de "diagnostic"
+- "Synthèse clinique" au lieu de "diagnostic définitif"
+- "Recommandation intermédiaire" au lieu de "prescription"
+
+---
+
+## Conclusion
+
+Ce projet a permis de mettre en œuvre un système multi-agents médical complet utilisant LangGraph. Le système respecte toutes les exigences du cahier des charges :
+
+✅ Modélisation d'un workflow multi-agents avec LangGraph  
+✅ Gestion d'un état partagé entre agents  
+✅ Utilisation de tools et intégration Human-in-the-Loop  
+✅ Exposition du graphe via API FastAPI  
+✅ Intégration MCP pour les outils des agents  
+✅ Développement d'une interface utilisateur Streamlit  
+✅ Configuration pour LangGraph Studio  
+✅ Tests automatisés pour les cas de test  
+✅ Respect des aspects éthiques et légaux  
+
+### Points forts
+
+- Architecture modulaire et extensible
+- Séparation claire des responsabilités entre agents
+- Interface utilisateur intuitive
+- Documentation complète
+- Tests automatisés
+
+### Améliorations possibles
+
+- Persistance en base de données
+- Intégration d'un LLM réel pour les réponses
+- Export PDF du rapport
+- Historique des consultations
+- Dockerisation du système
+- Tests unitaires et d'intégration
+
+---
+
+**Fin du rapport technique**
